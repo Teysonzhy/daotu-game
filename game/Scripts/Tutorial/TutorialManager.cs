@@ -1,99 +1,42 @@
-using System;
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.Events;
-using DaotuGame.Player;
-using DaotuGame.Items;
-using DaotuGame.Core;
-using DaotuGame.UI;
+using System.Collections.Generic;
 
 namespace DaotuGame.Tutorial
 {
     /// <summary>
-    /// 教程步骤触发类型
-    /// </summary>
-    public enum TutorialTriggerType
-    {
-        MoveToPosition,     // 移动到指定位置
-        KillEnemy,          // 击杀敌人
-        UseSkill,           // 使用技能
-        AllocateAttribute,  // 分配属性点
-        PickupItem,         // 拾取物品
-        EquipItem,          // 装备物品
-        ApproachEnemy,      // 靠近敌人
-        OpenInventory       // 打开背包
-    }
-
-    /// <summary>
-    /// 教程步骤数据
-    /// </summary>
-    [System.Serializable]
-    public class TutorialStep
-    {
-        [Header("基本信息")]
-        public string stepName;                   // 步骤名称
-        [TextArea] public string instructionText;  // 教程提示文字
-
-        [Header("触发条件")]
-        public TutorialTriggerType triggerType;    // 触发类型
-        public Vector3 targetPosition;             // 目标位置（MoveToPosition时使用）
-        public int targetCount = 1;                // 目标数量（KillEnemy等使用）
-        public string requiredSkillKey;            // 需要使用的技能键名（UseSkill时使用）
-
-        [Header("状态（运行时）")]
-        [HideInInspector] public int currentProgress; // 当前进度
-    }
-
-    /// <summary>
-    /// 新手教程系统 - 单例，管理教程流程的推进和完成检测
-    /// 支持自动创建教程UI（高亮框+箭头+文字提示）
+    /// 教程管理器 - 分步引导玩家学习游戏操作
+    /// 支持移动、攻击、技能、拾取、装备等教程
     /// </summary>
     public class TutorialManager : MonoBehaviour
     {
-        public static TutorialManager Instance { get; private set; }
+        [Header("教程配置")]
+        public List<TutorialStep> steps;      // 教程步骤列表
+        public int currentStepIndex = 0;      // 当前步骤索引
+        public bool isTutorialActive = false; // 教程是否激活
+        public bool isTutorialComplete = false; // 教程是否完成
 
-        [Header("教程步骤")]
-        public List<TutorialStep> steps = new List<TutorialStep>(); // 所有教程步骤
+        [Header("UI 引用")]
+        public GameObject tutorialPanel;
+        public Text stepTitleText;
+        public Text stepDescriptionText;
+        public Text stepHintText;
+        public GameObject highlightObject;    // 高亮目标物体
 
-        [Header("UI引用")]
-        public TutorialUI tutorialUI; // 教程界面组件
-
-        [Header("当前状态")]
-        public int currentStepIndex = 0; // 当前步骤索引
-        public bool isTutorialActive = false; // 教程是否正在进行
-
-        [Header("教程目标位置（运行时自动设置）")]
-        public Vector3 moveTargetPosition = new Vector3(5f, 0f, 0f); // 步骤1移动目标
-        public float approachDistance = 3f; // 步骤2靠近敌人的距离
+        [Header("玩家引用")]
+        public Transform player;
 
         // 事件
-        public UnityEvent<TutorialStep> OnStepStart;       // 步骤开始时触发
-        public UnityEvent<TutorialStep> OnStepComplete;    // 步骤完成时触发
-        public UnityEvent OnTutorialComplete;              // 教程全部完成时触发
+        public System.Action<int> OnStepStart;      // 步骤开始
+        public System.Action<int> OnStepComplete;   // 步骤完成
+        public System.Action OnTutorialComplete;    // 教程完成
 
-        private TutorialStep _currentStep; // 当前步骤缓存
+        // 统计（用于任务联动）
+        private int _killCount = 0;
+        private int _pickupCount = 0;
 
-        // 自动创建的UI引用
-        private Canvas _tutorialCanvas;
-        private GameObject _tutorialPanel;
-        private Text _autoInstructionText;
-        private Image _autoHighlightImage;
-        private RectTransform _autoArrowTransform;
-
-        // 箭头动画
-        // private float _arrowBobTimer = 0f; // 预留：箭头浮动动画计时
-        private float _arrowBobSpeed = 2f;
-        private float _arrowBobAmount = 0.3f;
-        private float _arrowOffset = 1.5f;
-        private Vector3 _arrowTargetWorldPos;
-
-        // 高亮框脉冲动画
-        private float _highlightPulseTimer = 0f;
-
-        // 按键检测
-        private bool _waitingForSpace = false;
-        private bool _waitingForB = false;
+        // 单例
+        public static TutorialManager Instance { get; private set; }
 
         protected void Awake()
         {
@@ -107,233 +50,34 @@ namespace DaotuGame.Tutorial
 
         protected void Start()
         {
-            // 如果没有手动配置教程步骤，使用默认的新手教程步骤
             if (steps == null || steps.Count == 0)
             {
-                InitializeDefaultSteps();
+                Debug.LogWarning("[教程] 未配置教程步骤");
+                return;
             }
 
-            // 如果没有手动绑定TutorialUI，自动创建
-            if (tutorialUI == null)
+            // 自动创建 UI（如果未设置）
+            if (tutorialPanel == null)
             {
-                CreateTutorialUI();
+                AutoCreateUI();
             }
+
+            // 开始教程
+            StartTutorial();
         }
 
-        /// <summary>
-        /// 初始化默认的新手教程步骤
-        /// </summary>
-        private void InitializeDefaultSteps()
+        protected void Update()
         {
-            steps = new List<TutorialStep>
-            {
-                new TutorialStep
-                {
-                    stepName = "学习移动",
-                    instructionText = "使用 WASD 键移动到目标位置",
-                    triggerType = TutorialTriggerType.MoveToPosition,
-                    targetPosition = moveTargetPosition,
-                    targetCount = 1
-                },
-                new TutorialStep
-                {
-                    stepName = "靠近敌人",
-                    instructionText = "靠近前方的敌人，了解战斗范围",
-                    triggerType = TutorialTriggerType.ApproachEnemy,
-                    targetCount = 1
-                },
-                new TutorialStep
-                {
-                    stepName = "学习攻击",
-                    instructionText = "按 空格键 攻击敌人",
-                    triggerType = TutorialTriggerType.UseSkill,
-                    requiredSkillKey = "Attack",
-                    targetCount = 1
-                },
-                new TutorialStep
-                {
-                    stepName = "拾取掉落物",
-                    instructionText = "走到掉落物旁边自动拾取",
-                    triggerType = TutorialTriggerType.PickupItem,
-                    targetCount = 1
-                },
-                new TutorialStep
-                {
-                    stepName = "打开背包",
-                    instructionText = "按 B 键打开背包查看物品",
-                    triggerType = TutorialTriggerType.OpenInventory,
-                    targetCount = 1
-                }
-            };
-        }
+            if (!isTutorialActive || isTutorialComplete) return;
 
-        /// <summary>
-        /// 自动创建教程UI（高亮框+箭头+文字提示）
-        /// </summary>
-        private void CreateTutorialUI()
-        {
-            // 创建Canvas
-            _tutorialCanvas = FindObjectOfType<Canvas>();
-            if (_tutorialCanvas == null)
+            // 检查当前步骤的完成条件
+            CheckStepCompletion();
+
+            // 更新高亮物体位置
+            if (highlightObject != null && player != null)
             {
-                GameObject canvasObj = new GameObject("Tutorial Canvas");
-                _tutorialCanvas = canvasObj.AddComponent<Canvas>();
-                _tutorialCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-                _tutorialCanvas.sortingOrder = 100; // 确保教程UI在最上层
-                canvasObj.AddComponent<CanvasScaler>();
-                canvasObj.AddComponent<GraphicRaycaster>();
+                UpdateHighlightPosition();
             }
-
-            // 创建教程面板
-            _tutorialPanel = new GameObject("Tutorial Panel");
-            _tutorialPanel.transform.SetParent(_tutorialCanvas.transform, false);
-            RectTransform panelRect = _tutorialPanel.AddComponent<RectTransform>();
-            panelRect.anchorMin = Vector2.zero;
-            panelRect.anchorMax = Vector2.one;
-            panelRect.sizeDelta = Vector2.zero;
-            panelRect.anchoredPosition = Vector2.zero;
-
-            // 创建半透明背景遮罩
-            GameObject maskObj = new GameObject("Tutorial Mask");
-            maskObj.transform.SetParent(_tutorialPanel.transform, false);
-            RectTransform maskRect = maskObj.AddComponent<RectTransform>();
-            maskRect.anchorMin = Vector2.zero;
-            maskRect.anchorMax = Vector2.one;
-            maskRect.sizeDelta = Vector2.zero;
-            Image maskImg = maskObj.AddComponent<Image>();
-            maskImg.color = new Color(0f, 0f, 0f, 0.3f);
-
-            // 创建高亮框
-            GameObject highlightObj = new GameObject("Highlight Frame");
-            highlightObj.transform.SetParent(_tutorialPanel.transform, false);
-            RectTransform highlightRect = highlightObj.AddComponent<RectTransform>();
-            highlightRect.sizeDelta = new Vector2(80f, 80f);
-            highlightRect.pivot = new Vector2(0.5f, 0.5f);
-            _autoHighlightImage = highlightObj.AddComponent<Image>();
-            _autoHighlightImage.color = new Color(1f, 0.9f, 0f, 0.6f); // 金色半透明
-            highlightObj.SetActive(false);
-
-            // 创建指引箭头（使用三角形Image）
-            GameObject arrowObj = new GameObject("Arrow Indicator");
-            arrowObj.transform.SetParent(_tutorialPanel.transform, false);
-            RectTransform arrowRect = arrowObj.AddComponent<RectTransform>();
-            arrowRect.sizeDelta = new Vector2(30f, 30f);
-            arrowRect.pivot = new Vector2(0.5f, 0.5f);
-            _autoArrowTransform = arrowRect;
-
-            // 使用带箭头形状的Image
-            Image arrowImg = arrowObj.AddComponent<Image>();
-            arrowImg.color = new Color(1f, 0.85f, 0f, 0.9f); // 金色箭头
-
-            // 创建箭头三角形纹理
-            Texture2D arrowTex = CreateArrowTexture();
-            Sprite arrowSprite = Sprite.Create(arrowTex, new Rect(0, 0, arrowTex.width, arrowTex.height), new Vector2(0.5f, 0.3f));
-            arrowImg.sprite = arrowSprite;
-
-            arrowObj.SetActive(false);
-
-            // 创建文字提示框
-            GameObject textBgObj = new GameObject("Instruction Background");
-            textBgObj.transform.SetParent(_tutorialPanel.transform, false);
-            RectTransform textBgRect = textBgObj.AddComponent<RectTransform>();
-            textBgRect.sizeDelta = new Vector2(400f, 60f);
-            textBgRect.anchorMin = new Vector2(0.5f, 0f);
-            textBgRect.anchorMax = new Vector2(0.5f, 0f);
-            textBgRect.pivot = new Vector2(0.5f, 0.5f);
-            textBgRect.anchoredPosition = new Vector2(0f, 120f);
-            Image textBgImg = textBgObj.AddComponent<Image>();
-            textBgImg.color = new Color(0.1f, 0.1f, 0.1f, 0.85f);
-
-            // 创建文字提示
-            GameObject textObj = new GameObject("Instruction Text");
-            textObj.transform.SetParent(textBgObj.transform, false);
-            RectTransform textRect = textObj.AddComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.sizeDelta = new Vector2(-20f, -10f);
-            _autoInstructionText = textObj.AddComponent<Text>();
-            _autoInstructionText.text = "";
-            _autoInstructionText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _autoInstructionText.fontSize = 18;
-            _autoInstructionText.color = new Color(1f, 0.95f, 0.7f); // 淡金色文字
-            _autoInstructionText.alignment = TextAnchor.MiddleCenter;
-            _autoInstructionText.horizontalOverflow = HorizontalWrapMode.Wrap;
-            _autoInstructionText.verticalOverflow = VerticalWrapMode.Overflow;
-
-            // 添加文字阴影
-            Shadow shadow = textObj.AddComponent<Shadow>();
-            shadow.effectColor = new Color(0f, 0f, 0f, 0.8f);
-            shadow.effectDistance = new Vector2(1f, -1f);
-
-            // 创建步骤计数文本
-            GameObject stepCountObj = new GameObject("Step Count Text");
-            stepCountObj.transform.SetParent(textBgObj.transform, false);
-            RectTransform stepCountRect = stepCountObj.AddComponent<RectTransform>();
-            stepCountRect.anchorMin = new Vector2(0f, 1f);
-            stepCountRect.anchorMax = new Vector2(1f, 1f);
-            stepCountRect.sizeDelta = new Vector2(0f, 25f);
-            stepCountRect.pivot = new Vector2(0.5f, 1f);
-            Text stepCountText = stepCountObj.AddComponent<Text>();
-            stepCountText.text = "";
-            stepCountText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            stepCountText.fontSize = 12;
-            stepCountText.color = new Color(0.7f, 0.7f, 0.7f, 0.8f);
-            stepCountText.alignment = TextAnchor.MiddleCenter;
-            stepCountText.name = "StepCountText";
-
-            // 初始隐藏整个面板
-            _tutorialPanel.SetActive(false);
-
-            // 创建TutorialUI组件并绑定引用
-            GameObject tutorialUIObj = new GameObject("TutorialUI");
-            tutorialUIObj.transform.SetParent(_tutorialPanel.transform, false);
-            tutorialUI = tutorialUIObj.AddComponent<TutorialUI>();
-            tutorialUI.instructionText = _autoInstructionText;
-            tutorialUI.highlightImage = _autoHighlightImage;
-            tutorialUI.arrowTransform = _autoArrowTransform.transform;
-            tutorialUI.arrowOffset = _arrowOffset;
-            tutorialUI.arrowBobSpeed = _arrowBobSpeed;
-            tutorialUI.arrowBobAmount = _arrowBobAmount;
-        }
-
-        /// <summary>
-        /// 创建箭头纹理（三角形）
-        /// </summary>
-        private Texture2D CreateArrowTexture()
-        {
-            int size = 64;
-            Texture2D tex = new Texture2D(size, size);
-            Color[] pixels = new Color[size * size];
-
-            // 绘制一个向下的三角形箭头
-            for (int y = 0; y < size; y++)
-            {
-                for (int x = 0; x < size; x++)
-                {
-                    // 归一化坐标到 -1~1
-                    float nx = (x / (float)size) * 2f - 1f;
-                    float ny = (y / (float)size) * 2f - 1f;
-
-                    // 三角形判定：顶点在上(0,1)，左下(-0.5,-1)，右下(0.5,-1)
-                    bool inside = false;
-                    if (ny >= -1f && ny <= 1f)
-                    {
-                        float halfWidth = 0.5f * (1f - ny) * 0.5f + 0.15f * (1f + ny);
-                        if (Mathf.Abs(nx) <= halfWidth)
-                        {
-                            inside = true;
-                        }
-                    }
-
-                    pixels[y * size + x] = inside ? Color.white : new Color(0f, 0f, 0f, 0f);
-                }
-            }
-
-            tex.SetPixels(pixels);
-            tex.Apply();
-            tex.filterMode = FilterMode.Point;
-            tex.alphaIsTransparency = true;
-            return tex;
         }
 
         /// <summary>
@@ -341,132 +85,173 @@ namespace DaotuGame.Tutorial
         /// </summary>
         public void StartTutorial()
         {
-            if (steps == null || steps.Count == 0)
-            {
-                Debug.LogWarning("教程步骤列表为空，无法开始教程。");
-                return;
-            }
-
             isTutorialActive = true;
             currentStepIndex = 0;
+            isTutorialComplete = false;
 
-            // 重置所有步骤的进度
-            foreach (var step in steps)
+            Debug.Log("[教程] 教程开始");
+
+            if (tutorialPanel != null)
             {
-                step.currentProgress = 0;
+                tutorialPanel.SetActive(true);
             }
 
-            // 重置按键检测状态
-            _waitingForSpace = false;
-            _waitingForB = false;
-
-            // 显示教程UI并开始第一步
-            if (tutorialUI != null)
-            {
-                tutorialUI.gameObject.SetActive(true);
-            }
-
-            // 显示自动创建的面板
-            if (_tutorialPanel != null)
-            {
-                _tutorialPanel.SetActive(true);
-            }
-
-            StartCurrentStep();
+            StartStep(currentStepIndex);
         }
 
         /// <summary>
-        /// 开始当前步骤
+        /// 开始指定步骤
         /// </summary>
-        private void StartCurrentStep()
+        private void StartStep(int index)
         {
-            if (currentStepIndex >= steps.Count)
+            if (index >= steps.Count)
             {
                 CompleteTutorial();
                 return;
             }
 
-            _currentStep = steps[currentStepIndex];
-            _currentStep.currentProgress = 0;
+            TutorialStep step = steps[index];
+            Debug.Log($"[教程] 步骤 {index + 1}: {step.title}");
 
-            // 重置按键检测
-            _waitingForSpace = false;
-            _waitingForB = false;
+            // 更新 UI
+            UpdateStepUI(step);
 
-            // 显示步骤提示
-            if (tutorialUI != null)
+            // 显示高亮目标
+            if (highlightObject != null && step.targetObject != null)
             {
-                tutorialUI.ShowStep(_currentStep);
+                highlightObject.SetActive(true);
             }
 
-            // 更新步骤计数文本
-            UpdateStepCountText();
-
-            // 根据步骤类型设置特殊状态
-            switch (_currentStep.triggerType)
-            {
-                case TutorialTriggerType.UseSkill:
-                    if (_currentStep.requiredSkillKey == "Attack")
-                    {
-                        _waitingForSpace = true;
-                    }
-                    break;
-
-                case TutorialTriggerType.OpenInventory:
-                    _waitingForB = true;
-                    break;
-            }
-
-            // 触发步骤开始事件
-            OnStepStart?.Invoke(_currentStep);
-
-            Debug.Log($"教程步骤开始：{_currentStep.stepName}");
+            // 触发事件
+            OnStepStart?.Invoke(index);
         }
 
         /// <summary>
-        /// 更新步骤计数文本
+        /// 检查步骤完成条件
         /// </summary>
-        private void UpdateStepCountText()
+        private void CheckStepCompletion()
         {
-            if (_tutorialPanel == null) return;
+            if (currentStepIndex >= steps.Count) return;
 
-            Transform stepCountTransform = _tutorialPanel.transform.Find("Instruction Background/StepCountText");
-            if (stepCountTransform != null)
+            TutorialStep step = steps[currentStepIndex];
+            bool completed = false;
+
+            switch (step.conditionType)
             {
-                Text stepCountText = stepCountTransform.GetComponent<Text>();
-                if (stepCountText != null)
-                {
-                    stepCountText.text = $"步骤 {currentStepIndex + 1} / {steps.Count}";
-                }
+                case ConditionType.Move:
+                    completed = CheckMoveCondition(step);
+                    break;
+
+                case ConditionType.Attack:
+                    completed = CheckAttackCondition(step);
+                    break;
+
+                case ConditionType.Skill:
+                    completed = CheckSkillCondition(step);
+                    break;
+
+                case ConditionType.Pickup:
+                    completed = CheckPickupCondition(step);
+                    break;
+
+                case ConditionType.Equip:
+                    completed = CheckEquipCondition(step);
+                    break;
+
+                case ConditionType.Talk:
+                    completed = CheckTalkCondition(step);
+                    break;
+
+                case ConditionType.Kill:
+                    completed = CheckKillCondition(step);
+                    break;
+            }
+
+            if (completed)
+            {
+                CompleteStep();
             }
         }
 
-        /// <summary>
-        /// 推进到下一步
-        /// </summary>
-        public void NextStep()
+        #region 条件检查
+
+        private bool CheckMoveCondition(TutorialStep step)
         {
-            // 触发当前步骤完成事件
-            OnStepComplete?.Invoke(_currentStep);
+            // 检查玩家是否移动到目标位置
+            if (step.targetPosition == null || player == null) return false;
 
-            Debug.Log($"教程步骤完成：{_currentStep.stepName}");
+            float distance = Vector2.Distance(player.position, step.targetPosition.position);
+            return distance <= step.targetRange;
+        }
 
+        private bool CheckAttackCondition(TutorialStep step)
+        {
+            // 检查玩家是否进行了攻击
+            // 由 PlayerAttack 调用 ReportAttack() 来触发
+            return step.requiredCount > 0 && _killCount >= step.requiredCount;
+        }
+
+        private bool CheckSkillCondition(TutorialStep step)
+        {
+            // 检查玩家是否使用了技能
+            // 由 PlayerSkills 调用 ReportSkillUse() 来触发
+            return step.requiredCount > 0 && _killCount >= step.requiredCount;
+        }
+
+        private bool CheckPickupCondition(TutorialStep step)
+        {
+            // 检查玩家是否拾取了物品
+            return step.requiredCount > 0 && _pickupCount >= step.requiredCount;
+        }
+
+        private bool CheckEquipCondition(TutorialStep step)
+        {
+            // 检查玩家是否穿戴了装备
+            // TODO: 检查背包系统
+            return false;
+        }
+
+        private bool CheckTalkCondition(TutorialStep step)
+        {
+            // 检查玩家是否与 NPC 对话
+            // TODO: 检查对话系统
+            return false;
+        }
+
+        private bool CheckKillCondition(TutorialStep step)
+        {
+            // 检查玩家是否击杀了敌人
+            return step.requiredCount > 0 && _killCount >= step.requiredCount;
+        }
+
+        #endregion
+
+        /// <summary>
+        /// 完成当前步骤
+        /// </summary>
+        private void CompleteStep()
+        {
+            TutorialStep step = steps[currentStepIndex];
+            Debug.Log($"[教程] 步骤 {currentStepIndex + 1} 完成！");
+
+            // 播放完成特效
+            if (step.completeEffect != null)
+            {
+                Instantiate(step.completeEffect, transform.position, Quaternion.identity);
+            }
+
+            // 触发事件
+            OnStepComplete?.Invoke(currentStepIndex);
+
+            // 进入下一步
             currentStepIndex++;
-
-            // 开始下一步
-            StartCurrentStep();
-        }
-
-        /// <summary>
-        /// 检查当前步骤是否完成
-        /// </summary>
-        public void CheckStepCompletion()
-        {
-            if (!isTutorialActive || _currentStep == null) return;
-
-            if (_currentStep.currentProgress >= _currentStep.targetCount)
+            if (currentStepIndex < steps.Count)
             {
-                NextStep();
+                StartStep(currentStepIndex);
+            }
+            else
+            {
+                CompleteTutorial();
             }
         }
 
@@ -476,237 +261,226 @@ namespace DaotuGame.Tutorial
         private void CompleteTutorial()
         {
             isTutorialActive = false;
-            _currentStep = null;
+            isTutorialComplete = true;
 
-            // 重置按键检测
-            _waitingForSpace = false;
-            _waitingForB = false;
+            Debug.Log("[教程] 教程完成！");
 
-            // 隐藏教程UI
-            if (tutorialUI != null)
+            // 隐藏 UI
+            if (tutorialPanel != null)
             {
-                tutorialUI.Hide();
-                tutorialUI.gameObject.SetActive(false);
+                tutorialPanel.SetActive(false);
             }
 
-            // 隐藏自动创建的面板
-            if (_tutorialPanel != null)
+            // 隐藏高亮
+            if (highlightObject != null)
             {
-                _tutorialPanel.SetActive(false);
+                highlightObject.SetActive(false);
             }
 
-            // 触发教程完成事件
+            // 触发事件
             OnTutorialComplete?.Invoke();
-
-            Debug.Log("新手教程已全部完成！");
-        }
-
-        protected void Update()
-        {
-            if (!isTutorialActive || _currentStep == null) return;
-
-            switch (_currentStep.triggerType)
-            {
-                case TutorialTriggerType.MoveToPosition:
-                    CheckMoveToPosition();
-                    break;
-
-                case TutorialTriggerType.ApproachEnemy:
-                    CheckApproachEnemy();
-                    break;
-
-                case TutorialTriggerType.KillEnemy:
-                    // 击杀进度由外部调用 ReportKill() 累加，此处仅检测完成
-                    CheckStepCompletion();
-                    break;
-
-                case TutorialTriggerType.UseSkill:
-                    // 攻击技能：检测空格键按下
-                    if (_waitingForSpace && Input.GetKeyDown(KeyCode.Space))
-                    {
-                        _currentStep.currentProgress++;
-                        _waitingForSpace = false;
-                    }
-                    // 其他技能使用由外部调用 ReportSkillUse() 累加
-                    CheckStepCompletion();
-                    break;
-
-                case TutorialTriggerType.AllocateAttribute:
-                    // 属性分配由外部调用 ReportAttributeAllocate() 累加
-                    CheckStepCompletion();
-                    break;
-
-                case TutorialTriggerType.PickupItem:
-                    // 拾取物品由外部调用 ReportPickup() 累加
-                    CheckStepCompletion();
-                    break;
-
-                case TutorialTriggerType.EquipItem:
-                    // 装备物品由外部调用 ReportEquip() 累加
-                    CheckStepCompletion();
-                    break;
-
-                case TutorialTriggerType.OpenInventory:
-                    // 检测B键按下打开背包
-                    if (_waitingForB && Input.GetKeyDown(KeyCode.B))
-                    {
-                        _currentStep.currentProgress++;
-                        _waitingForB = false;
-                    }
-                    CheckStepCompletion();
-                    break;
-            }
-
-            // 更新高亮框脉冲动画
-            UpdateHighlightPulse();
         }
 
         /// <summary>
-        /// 更新高亮框脉冲动画
+        /// 更新步骤 UI
         /// </summary>
-        private void UpdateHighlightPulse()
+        private void UpdateStepUI(TutorialStep step)
         {
-            if (_autoHighlightImage == null || !_autoHighlightImage.gameObject.activeSelf) return;
+            if (stepTitleText != null)
+            {
+                stepTitleText.text = step.title;
+            }
 
-            _highlightPulseTimer += Time.deltaTime * 3f;
-            float pulse = Mathf.Sin(_highlightPulseTimer) * 0.15f + 0.6f;
-            Color c = _autoHighlightImage.color;
-            c.a = pulse;
-            _autoHighlightImage.color = c;
+            if (stepDescriptionText != null)
+            {
+                stepDescriptionText.text = step.description;
+            }
 
-            // 更新高亮框大小脉冲
-            float sizePulse = Mathf.Sin(_highlightPulseTimer * 0.8f) * 5f;
-            _autoHighlightImage.rectTransform.sizeDelta = new Vector2(80f + sizePulse, 80f + sizePulse);
+            if (stepHintText != null)
+            {
+                stepHintText.text = step.hint;
+            }
         }
 
         /// <summary>
-        /// 检测玩家是否移动到目标位置
+        /// 更新高亮物体位置
         /// </summary>
-        private void CheckMoveToPosition()
+        private void UpdateHighlightPosition()
         {
-            var player = GameManager.Instance?.Player;
-            if (player == null) return;
+            if (highlightObject == null) return;
 
-            float distance = Vector3.Distance(player.transform.position, _currentStep.targetPosition);
-            if (distance <= 1f)
+            TutorialStep step = steps[currentStepIndex];
+            if (step.targetObject != null)
             {
-                _currentStep.currentProgress = _currentStep.targetCount;
-                CheckStepCompletion();
+                highlightObject.transform.position = step.targetObject.position;
+            }
+            else if (step.targetPosition != null)
+            {
+                highlightObject.transform.position = step.targetPosition.position;
             }
         }
 
+        #region 外部调用接口
+
         /// <summary>
-        /// 检测玩家是否靠近敌人
+        /// 报告攻击（由 PlayerAttack 调用）
         /// </summary>
-        private void CheckApproachEnemy()
+        public void ReportAttack()
         {
-            var player = GameManager.Instance?.Player;
-            if (player == null) return;
-
-            // 查找最近的敌人
-            var enemies = UnityEngine.Object.FindObjectsOfType<Enemy.EnemyBase>();
-            if (enemies == null || enemies.Length == 0) return;
-
-            float closestDistance = float.MaxValue;
-            foreach (var enemy in enemies)
-            {
-                if (enemy.isDead) continue;
-                float dist = Vector3.Distance(player.transform.position, enemy.transform.position);
-                if (dist < closestDistance)
-                {
-                    closestDistance = dist;
-                }
-            }
-
-            if (closestDistance <= approachDistance)
-            {
-                _currentStep.currentProgress = _currentStep.targetCount;
-                CheckStepCompletion();
-            }
+            if (!isTutorialActive) return;
+            _killCount++;
         }
 
         /// <summary>
-        /// 外部调用：报告击杀敌人
+        /// 报告技能使用（由 PlayerSkills 调用）
         /// </summary>
-        public void ReportKill()
+        public void ReportSkillUse()
         {
-            if (!isTutorialActive || _currentStep == null) return;
-            if (_currentStep.triggerType == TutorialTriggerType.KillEnemy)
-            {
-                _currentStep.currentProgress++;
-            }
+            if (!isTutorialActive) return;
+            _killCount++;
         }
 
         /// <summary>
-        /// 外部调用：报告使用了技能
-        /// </summary>
-        /// <param name="skillKey">使用的技能键名</param>
-        public void ReportSkillUse(string skillKey)
-        {
-            if (!isTutorialActive || _currentStep == null) return;
-            if (_currentStep.triggerType == TutorialTriggerType.UseSkill)
-            {
-                // 检查是否使用了指定的技能
-                if (string.IsNullOrEmpty(_currentStep.requiredSkillKey) || skillKey == _currentStep.requiredSkillKey)
-                {
-                    _currentStep.currentProgress++;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 外部调用：报告分配了属性点
-        /// </summary>
-        public void ReportAttributeAllocate()
-        {
-            if (!isTutorialActive || _currentStep == null) return;
-            if (_currentStep.triggerType == TutorialTriggerType.AllocateAttribute)
-            {
-                _currentStep.currentProgress++;
-            }
-        }
-
-        /// <summary>
-        /// 外部调用：报告拾取了物品
+        /// 报告拾取（由 DropItem 调用）
         /// </summary>
         public void ReportPickup()
         {
-            if (!isTutorialActive || _currentStep == null) return;
-            if (_currentStep.triggerType == TutorialTriggerType.PickupItem)
+            if (!isTutorialActive) return;
+            _pickupCount++;
+        }
+
+        /// <summary>
+        /// 报告击杀（由 EnemyBase 调用）
+        /// </summary>
+        public void ReportKill()
+        {
+            if (!isTutorialActive) return;
+            _killCount++;
+        }
+
+        #endregion
+
+        #region 自动创建 UI
+
+        private void AutoCreateUI()
+        {
+            // 创建 Canvas
+            Canvas canvas = FindObjectOfType<Canvas>();
+            if (canvas == null)
             {
-                _currentStep.currentProgress++;
+                GameObject canvasObj = new GameObject("TutorialCanvas");
+                canvas = canvasObj.AddComponent<Canvas>();
+                canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+                canvasObj.AddComponent<CanvasScaler>();
+                canvasObj.AddComponent<GraphicRaycaster>();
             }
+
+            // 教程面板（屏幕上方中央）
+            tutorialPanel = new GameObject("TutorialPanel");
+            tutorialPanel.transform.SetParent(canvas.transform, false);
+            RectTransform rect = tutorialPanel.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 1f);
+            rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(0, -10);
+            rect.sizeDelta = new Vector2(500f, 120f);
+
+            // 背景
+            Image bg = tutorialPanel.AddComponent<Image>();
+            bg.color = new Color(0.1f, 0.1f, 0.15f, 0.9f);
+
+            // 标题
+            GameObject titleObj = new GameObject("Title");
+            titleObj.transform.SetParent(tutorialPanel.transform, false);
+            RectTransform titleRect = titleObj.AddComponent<RectTransform>();
+            titleRect.anchorMin = new Vector2(0f, 1f);
+            titleRect.anchorMax = new Vector2(1f, 1f);
+            titleRect.pivot = new Vector2(0f, 1f);
+            titleRect.anchoredPosition = new Vector2(20f, -15f);
+            titleRect.sizeDelta = new Vector2(-40f, 30f);
+            Text title = titleObj.AddComponent<Text>();
+            title.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            title.fontSize = 20;
+            title.alignment = TextAnchor.UpperLeft;
+            title.color = new Color(1f, 0.9f, 0.5f, 1f);
+            title.text = "教程步骤";
+            stepTitleText = title;
+
+            // 描述
+            GameObject descObj = new GameObject("Description");
+            descObj.transform.SetParent(tutorialPanel.transform, false);
+            RectTransform descRect = descObj.AddComponent<RectTransform>();
+            descRect.anchorMin = new Vector2(0f, 1f);
+            descRect.anchorMax = new Vector2(1f, 1f);
+            descRect.pivot = new Vector2(0f, 1f);
+            descRect.anchoredPosition = new Vector2(20f, -50f);
+            descRect.sizeDelta = new Vector2(-40f, 30f);
+            Text desc = descObj.AddComponent<Text>();
+            desc.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            desc.fontSize = 15;
+            desc.alignment = TextAnchor.UpperLeft;
+            desc.color = new Color(0.85f, 0.85f, 0.85f, 1f);
+            desc.text = "按照提示完成操作";
+            stepDescriptionText = desc;
+
+            // 提示
+            GameObject hintObj = new GameObject("Hint");
+            hintObj.transform.SetParent(tutorialPanel.transform, false);
+            RectTransform hintRect = hintObj.AddComponent<RectTransform>();
+            hintRect.anchorMin = new Vector2(1f, 0f);
+            hintRect.anchorMax = new Vector2(1f, 0f);
+            hintRect.pivot = new Vector2(1f, 0f);
+            hintRect.anchoredPosition = new Vector2(-20f, 15f);
+            hintRect.sizeDelta = new Vector2(200f, 25f);
+            Text hint = hintObj.AddComponent<Text>();
+            hint.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            hint.fontSize = 13;
+            hint.alignment = TextAnchor.MiddleRight;
+            hint.color = new Color(0.6f, 0.8f, 1f, 1f);
+            hint.text = "按提示操作";
+            stepHintText = hint;
+
+            tutorialPanel.SetActive(false);
         }
 
-        /// <summary>
-        /// 外部调用：报告装备了物品
-        /// </summary>
-        public void ReportEquip()
-        {
-            if (!isTutorialActive || _currentStep == null) return;
-            if (_currentStep.triggerType == TutorialTriggerType.EquipItem)
-            {
-                _currentStep.currentProgress++;
-            }
-        }
+        #endregion
+    }
 
-        /// <summary>
-        /// 跳过当前教程步骤（调试用）
-        /// </summary>
-        public void SkipCurrentStep()
-        {
-            if (!isTutorialActive || _currentStep == null) return;
+    /// <summary>
+    /// 教程步骤数据
+    /// </summary>
+    [System.Serializable]
+    public class TutorialStep
+    {
+        [Header("基本信息")]
+        public string title;              // 步骤标题
+        public string description;        // 步骤描述
+        public string hint;               // 操作提示
 
-            _currentStep.currentProgress = _currentStep.targetCount;
-            NextStep();
-        }
+        [Header("完成条件")]
+        public ConditionType conditionType; // 条件类型
+        public int requiredCount = 1;       // 需要完成的次数
 
-        /// <summary>
-        /// 跳过整个教程（调试用）
-        /// </summary>
-        public void SkipTutorial()
-        {
-            CompleteTutorial();
-        }
+        [Header("目标")]
+        public Transform targetObject;      // 目标物体
+        public Transform targetPosition;    // 目标位置
+        public float targetRange = 2f;      // 目标范围
+
+        [Header("特效")]
+        public GameObject completeEffect;   // 完成特效
+    }
+
+    /// <summary>
+    /// 教程条件类型
+    /// </summary>
+    public enum ConditionType
+    {
+        Move,       // 移动到指定位置
+        Attack,     // 进行攻击
+        Skill,      // 使用技能
+        Pickup,     // 拾取物品
+        Equip,      // 穿戴装备
+        Talk,       // 与 NPC 对话
+        Kill        // 击杀敌人
     }
 }
