@@ -1,123 +1,128 @@
 using UnityEngine;
 using UnityEngine.UI;
-using DaotuGame.Core;
 using DaotuGame.Systems;
 
 namespace DaotuGame.UI
 {
     /// <summary>
-    /// 暂停菜单 - 管理游戏暂停状态和菜单交互
-    /// 挂在暂停面板GameObject上，按ESC打开/关闭
+    /// 暂停菜单 - 暂停/继续/退出游戏
+    /// 按 ESC 键打开
     /// </summary>
     public class PauseMenu : MonoBehaviour
     {
-        [Header("UI References")]
-        public Button continueButton;   // 继续游戏按钮
-        public Button saveButton;       // 保存游戏按钮
-        public Button quitButton;       // 退出游戏按钮
-        public Text titleText;          // 标题文本
+        [Header("UI 引用")]
+        public Canvas canvas;
+        public GameObject pausePanel;
+        public Button resumeButton;
+        public Button saveButton;
+        public Button loadButton;
+        public Button quitButton;
+        public Text pauseTitleText;
 
-        [Header("Settings")]
-        public KeyCode toggleKey = KeyCode.Escape;  // 切换快捷键
+        [Header("配置")]
+        public KeyCode pauseKey = KeyCode.Escape; // 暂停键
+        public bool allowSave = true;             // 允许保存
+        public bool allowLoad = true;             // 允许加载
+        public bool allowQuit = true;             // 允许退出
 
         // 状态
-        private bool isPaused = false;
+        private bool _isPaused = false;
+        private float _unscaledTime = 1f;
 
-        /// <summary>
-        /// 暂停菜单是否打开
-        /// </summary>
-        public bool IsPaused => isPaused;
+        // 单例
+        public static PauseMenu Instance { get; private set; }
 
         protected void Awake()
         {
-            InitializeButtons();
-        }
-
-        protected void Update()
-        {
-            // 按ESC切换暂停菜单
-            if (Input.GetKeyDown(toggleKey))
+            if (Instance != null && Instance != this)
             {
-                Toggle();
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+
+            // 自动创建 UI（如果未设置）
+            if (canvas == null)
+            {
+                AutoCreateUI();
             }
         }
 
-        /// <summary>
-        /// 初始化按钮事件
-        /// </summary>
-        private void InitializeButtons()
+        protected void Start()
         {
-            if (continueButton != null)
+            // 绑定按钮事件
+            if (resumeButton != null)
             {
-                continueButton.onClick.AddListener(Resume);
+                resumeButton.onClick.AddListener(ResumeGame);
             }
-
             if (saveButton != null)
             {
                 saveButton.onClick.AddListener(SaveGame);
             }
-
+            if (loadButton != null)
+            {
+                loadButton.onClick.AddListener(LoadGame);
+            }
             if (quitButton != null)
             {
                 quitButton.onClick.AddListener(QuitGame);
             }
 
-            // 设置标题
-            if (titleText != null)
+            // 初始状态
+            if (pausePanel != null)
             {
-                titleText.text = "游戏暂停";
+                pausePanel.SetActive(false);
             }
         }
 
-        /// <summary>
-        /// 打开/关闭暂停菜单
-        /// </summary>
-        public void Toggle()
+        protected void Update()
         {
-            if (isPaused)
+            // 按暂停键切换暂停状态
+            if (Input.GetKeyDown(pauseKey))
             {
-                Resume();
-            }
-            else
-            {
-                Pause();
+                if (_isPaused)
+                {
+                    ResumeGame();
+                }
+                else
+                {
+                    PauseGame();
+                }
             }
         }
 
+        #region 游戏控制
+
         /// <summary>
-        /// 暂停游戏 - 打开暂停菜单并停止时间
+        /// 暂停游戏
         /// </summary>
-        public void Pause()
+        public void PauseGame()
         {
-            isPaused = true;
-            gameObject.SetActive(true);
+            _isPaused = true;
             Time.timeScale = 0f;
 
-            // 通知GameManager
-            if (GameManager.Instance != null)
+            if (pausePanel != null)
             {
-                GameManager.Instance.PauseGame();
+                pausePanel.SetActive(true);
             }
 
-            Debug.Log("游戏已暂停");
+            Debug.Log("[暂停菜单] 游戏已暂停");
         }
 
         /// <summary>
-        /// 继续游戏 - 关闭暂停菜单并恢复时间
+        /// 继续游戏
         /// </summary>
-        public void Resume()
+        public void ResumeGame()
         {
-            isPaused = false;
-            gameObject.SetActive(false);
+            _isPaused = false;
             Time.timeScale = 1f;
 
-            // 通知GameManager
-            if (GameManager.Instance != null)
+            if (pausePanel != null)
             {
-                GameManager.Instance.ResumeGame();
+                pausePanel.SetActive(false);
             }
 
-            Debug.Log("游戏已继续");
+            Debug.Log("[暂停菜单] 游戏已继续");
         }
 
         /// <summary>
@@ -125,123 +130,215 @@ namespace DaotuGame.UI
         /// </summary>
         public void SaveGame()
         {
-            if (SaveSystem.Instance != null) SaveSystem.Instance.SaveGame();
-            Debug.Log("通过暂停菜单保存游戏");
+            if (!allowSave) return;
+
+            var saveSystem = SaveSystem.Instance;
+            if (saveSystem != null)
+            {
+                saveSystem.ManualSave();
+                
+                // 显示保存成功提示
+                ShowStatusMessage("游戏已保存 ✓");
+            }
+            else
+            {
+                ShowStatusMessage("保存失败：存档系统未找到");
+            }
         }
 
         /// <summary>
-        /// 退出游戏 - 返回主菜单
+        /// 加载游戏
+        /// </summary>
+        public void LoadGame()
+        {
+            if (!allowLoad) return;
+
+            var saveSystem = SaveSystem.Instance;
+            if (saveSystem != null)
+            {
+                saveSystem.LoadGame();
+                ResumeGame();
+                ShowStatusMessage("游戏已加载 ✓");
+            }
+            else
+            {
+                ShowStatusMessage("加载失败：存档系统未找到");
+            }
+        }
+
+        /// <summary>
+        /// 退出游戏
         /// </summary>
         public void QuitGame()
         {
-            // 恢复时间缩放，避免影响其他场景
-            Time.timeScale = 1f;
-            isPaused = false;
+            if (!allowQuit) return;
 
-            // 通知GameManager
-            if (GameManager.Instance != null)
+            #if UNITY_EDITOR
+                UnityEditor.EditorApplication.isPlaying = false;
+            #else
+                Application.Quit();
+            #endif
+
+            Debug.Log("[暂停菜单] 游戏已退出");
+        }
+
+        #endregion
+
+        #region 状态提示
+
+        /// <summary>
+        /// 显示状态消息
+        /// </summary>
+        private void ShowStatusMessage(string message)
+        {
+            if (pauseTitleText != null)
             {
-                GameManager.Instance.CurrentState = GameState.MainMenu;
+                pauseTitleText.text = message;
+                Invoke(nameof(ResetTitle), 2f);
+            }
+        }
+
+        /// <summary>
+        /// 重置标题
+        /// </summary>
+        private void ResetTitle()
+        {
+            if (pauseTitleText != null)
+            {
+                pauseTitleText.text = "游戏暂停";
+            }
+        }
+
+        #endregion
+
+        #region 自动创建 UI
+
+        private void AutoCreateUI()
+        {
+            // 创建 Canvas
+            GameObject canvasObj = new GameObject("PauseCanvas");
+            canvas = canvasObj.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvasObj.AddComponent<CanvasScaler>();
+            canvasObj.AddComponent<GraphicRaycaster>();
+
+            // 暂停面板（半透明背景）
+            pausePanel = new GameObject("PausePanel");
+            pausePanel.transform.SetParent(canvas.transform, false);
+            RectTransform panelRect = pausePanel.AddComponent<RectTransform>();
+            panelRect.anchorMin = new Vector2(0f, 0f);
+            panelRect.anchorMax = new Vector2(1f, 1f);
+            panelRect.sizeDelta = new Vector2(0, 0);
+
+            Image bg = pausePanel.AddComponent<Image>();
+            bg.color = new Color(0f, 0f, 0f, 0.7f); // 半透明黑色
+
+            // 菜单容器（居中）
+            GameObject menuContainer = new GameObject("MenuContainer");
+            menuContainer.transform.SetParent(pausePanel.transform, false);
+            RectTransform containerRect = menuContainer.AddComponent<RectTransform>();
+            containerRect.anchorMin = new Vector2(0.5f, 0.5f);
+            containerRect.anchorMax = new Vector2(0.5f, 0.5f);
+            containerRect.pivot = new Vector2(0.5f, 0.5f);
+            containerRect.anchoredPosition = new Vector2(0, 0);
+            containerRect.sizeDelta = new Vector2(300f, 400f);
+
+            // 标题
+            GameObject titleObj = new GameObject("Title");
+            titleObj.transform.SetParent(menuContainer.transform, false);
+            RectTransform titleRect = titleObj.AddComponent<RectTransform>();
+            titleRect.anchorMin = new Vector2(0f, 1f);
+            titleRect.anchorMax = new Vector2(1f, 1f);
+            titleRect.pivot = new Vector2(0.5f, 1f);
+            titleRect.anchoredPosition = new Vector2(0, -20);
+            titleRect.sizeDelta = new Vector2(0, 50f);
+            Text title = titleObj.AddComponent<Text>();
+            title.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            title.fontSize = 36;
+            title.alignment = TextAnchor.MiddleCenter;
+            title.color = new Color(1f, 0.9f, 0.5f, 1f);
+            title.text = "游戏暂停";
+            pauseTitleText = title;
+
+            // 按钮配置
+            float buttonHeight = 50f;
+            float buttonSpacing = 15f;
+            float yOffset = -90f;
+
+            // 继续按钮
+            resumeButton = CreateButton("ResumeButton", menuContainer.transform, "继续游戏", yOffset);
+            yOffset -= (buttonHeight + buttonSpacing);
+
+            // 保存按钮
+            if (allowSave)
+            {
+                saveButton = CreateButton("SaveButton", menuContainer.transform, "保存游戏", yOffset);
+                yOffset -= (buttonHeight + buttonSpacing);
             }
 
-            // 加载主菜单场景（场景名根据项目实际情况修改）
-            UnityEngine.SceneManagement.SceneManager.LoadScene("MainMenu");
+            // 加载按钮
+            if (allowLoad)
+            {
+                loadButton = CreateButton("LoadButton", menuContainer.transform, "加载游戏", yOffset);
+                yOffset -= (buttonHeight + buttonSpacing);
+            }
 
-            Debug.Log("退出到主菜单");
+            // 退出按钮
+            if (allowQuit)
+            {
+                quitButton = CreateButton("QuitButton", menuContainer.transform, "退出游戏", yOffset);
+            }
+
+            Debug.Log("[暂停菜单] UI 自动创建完成");
         }
 
-        /// <summary>
-        /// 自动创建暂停菜单UI（如果没有手动配置）
-        /// </summary>
-        public void CreateDefaultUI()
-        {
-            // 创建背景遮罩
-            GameObject bgObj = new GameObject("Background");
-            bgObj.transform.SetParent(transform);
-            Image bgImage = bgObj.AddComponent<Image>();
-            bgImage.color = new Color(0, 0, 0, 0.7f);
-            RectTransform bgRect = bgObj.GetComponent<RectTransform>();
-            bgRect.anchorMin = Vector2.zero;
-            bgRect.anchorMax = Vector2.one;
-            bgRect.sizeDelta = Vector2.zero;
-
-            // 创建面板容器
-            GameObject panelObj = new GameObject("MenuPanel");
-            panelObj.transform.SetParent(transform);
-            RectTransform panelRect = panelObj.AddComponent<RectTransform>();
-            panelRect.anchorMin = new Vector2(0.5f, 0.5f);
-            panelRect.anchorMax = new Vector2(0.5f, 0.5f);
-            panelRect.sizeDelta = new Vector2(300, 250);
-            Image panelImage = panelObj.AddComponent<Image>();
-            panelImage.color = new Color(0.1f, 0.1f, 0.15f, 0.95f);
-
-            // 创建标题
-            GameObject titleObj = new GameObject("TitleText");
-            titleObj.transform.SetParent(panelObj.transform);
-            titleText = titleObj.AddComponent<Text>();
-            titleText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            titleText.fontSize = 28;
-            titleText.alignment = TextAnchor.MiddleCenter;
-            titleText.color = Color.white;
-            titleText.text = "游戏暂停";
-            RectTransform titleRect = titleObj.GetComponent<RectTransform>();
-            titleRect.anchorMin = new Vector2(0, 0.8f);
-            titleRect.anchorMax = new Vector2(1, 1);
-            titleRect.sizeDelta = Vector2.zero;
-
-            // 创建继续按钮
-            continueButton = CreateButton("ContinueButton", panelObj.transform, new Vector2(0, 0.15f), "继续游戏");
-            continueButton.onClick.AddListener(Resume);
-
-            // 创建保存按钮
-            saveButton = CreateButton("SaveButton", panelObj.transform, new Vector2(0, -0.2f), "保存游戏");
-            saveButton.onClick.AddListener(SaveGame);
-
-            // 创建退出按钮
-            quitButton = CreateButton("QuitButton", panelObj.transform, new Vector2(0, -0.55f), "退出游戏");
-            quitButton.onClick.AddListener(QuitGame);
-        }
-
-        /// <summary>
-        /// 创建按钮辅助方法
-        /// </summary>
-        private Button CreateButton(string name, Transform parent, Vector2 anchorOffset, string text)
+        private Button CreateButton(string name, Transform parent, string text, float yOffset)
         {
             GameObject btnObj = new GameObject(name);
-            btnObj.transform.SetParent(parent);
+            btnObj.transform.SetParent(parent, false);
+            RectTransform rect = btnObj.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0f, 1f);
+            rect.anchorMax = new Vector2(1f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = new Vector2(0, yOffset);
+            rect.sizeDelta = new Vector2(0, 50f);
 
-            RectTransform btnRect = btnObj.AddComponent<RectTransform>();
-            btnRect.anchorMin = new Vector2(0.2f, 0.5f + anchorOffset.y - 0.08f);
-            btnRect.anchorMax = new Vector2(0.8f, 0.5f + anchorOffset.y + 0.08f);
-            btnRect.sizeDelta = Vector2.zero;
+            // 背景
+            Image bg = btnObj.AddComponent<Image>();
+            bg.color = new Color(0.2f, 0.2f, 0.3f, 0.9f);
 
-            Image btnImage = btnObj.AddComponent<Image>();
-            btnImage.color = new Color(0.3f, 0.3f, 0.4f, 1f);
-
+            // 按钮组件
             Button btn = btnObj.AddComponent<Button>();
 
-            // 按钮颜色过渡
+            // 文字
+            GameObject textObj = new GameObject("Text");
+            textObj.transform.SetParent(btnObj.transform, false);
+            RectTransform textRect = textObj.AddComponent<RectTransform>();
+            textRect.anchorMin = new Vector2(0f, 0f);
+            textRect.anchorMax = new Vector2(1f, 1f);
+            Text t = textObj.AddComponent<Text>();
+            t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            t.fontSize = 20;
+            t.alignment = TextAnchor.MiddleCenter;
+            t.color = new Color(0.9f, 0.9f, 0.9f, 1f);
+            t.text = text;
+
+            // 按钮颜色
             ColorBlock colors = btn.colors;
-            colors.normalColor = new Color(0.3f, 0.3f, 0.4f, 1f);
-            colors.highlightedColor = new Color(0.4f, 0.4f, 0.5f, 1f);
-            colors.pressedColor = new Color(0.2f, 0.2f, 0.3f, 1f);
+            colors.normalColor = new Color(0.2f, 0.2f, 0.3f, 0.9f);
+            colors.highlightedColor = new Color(0.3f, 0.3f, 0.4f, 1f);
+            colors.pressedColor = new Color(0.4f, 0.4f, 0.5f, 1f);
             btn.colors = colors;
 
-            // 按钮文本
-            GameObject textObj = new GameObject("Text");
-            textObj.transform.SetParent(btnObj.transform);
-            Text btnText = textObj.AddComponent<Text>();
-            btnText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            btnText.fontSize = 20;
-            btnText.alignment = TextAnchor.MiddleCenter;
-            btnText.color = Color.white;
-            btnText.text = text;
-            RectTransform textRect = textObj.GetComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.sizeDelta = Vector2.zero;
-
             return btn;
+        }
+
+        #endregion
+
+        protected void OnDestroy()
+        {
+            // 恢复时间流速
+            Time.timeScale = 1f;
         }
     }
 }
