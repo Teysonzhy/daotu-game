@@ -107,7 +107,7 @@ namespace DaotuGame.NPC
         }
 
         /// <summary>
-        /// 显示可接取任务列表
+        /// 显示可接取任务列表（带选项）
         /// </summary>
         private void ShowAvailableQuests()
         {
@@ -119,11 +119,10 @@ namespace DaotuGame.NPC
 
             // 过滤已完成的和正在进行中的任务
             var questManager = QuestManager.Instance;
-            System.Text.StringBuilder sb = new System.Text.StringBuilder();
-            sb.AppendLine($"{npcName}：\n\n{greetingText}\n");
-            sb.AppendLine("可接取任务：\n");
+            System.Collections.Generic.List<QuestData> availableList = new System.Collections.Generic.List<QuestData>();
+            System.Collections.Generic.List<string> optionTexts = new System.Collections.Generic.List<string>();
+            System.Collections.Generic.List<System.Action> callbacks = new System.Collections.Generic.List<System.Action>();
 
-            bool hasAvailable = false;
             for (int i = 0; i < availableQuests.Length; i++)
             {
                 QuestData quest = availableQuests[i];
@@ -132,32 +131,32 @@ namespace DaotuGame.NPC
                 // 检查是否已完成
                 if (questManager.IsQuestCompleted(quest.questId))
                 {
-                    continue; // 已完成的任务不显示
+                    continue;
                 }
 
                 // 检查是否已在进行中
                 if (questManager.currentQuest != null && questManager.currentQuest.questId == quest.questId)
                 {
-                    continue; // 已在进行中的任务不显示
+                    continue;
                 }
 
-                hasAvailable = true;
-                sb.AppendLine($"[{i + 1}] {quest.questName}");
-                sb.AppendLine($"    {quest.description}");
-                sb.AppendLine($"    目标：{GetQuestTargetText(quest)}");
-                sb.AppendLine($"    奖励：经验 x{quest.rewardExp}{GetRewardText(quest)}\n");
+                availableList.Add(quest);
+                optionTexts.Add($"接取：{quest.questName}");
+                int questIndex = i; // 闭包需要
+                callbacks.Add(() => AcceptQuest(questIndex));
             }
 
-            if (!hasAvailable)
-            {
-                sb.AppendLine("（你已完成了我所有的委托）");
-            }
-            else
-            {
-                sb.AppendLine("\n按数字键接取任务");
-            }
+            // 添加"离开"选项
+            optionTexts.Add("离开");
+            callbacks.Add(() => { /* 什么也不做，关闭对话 */ });
 
-            ShowDialog(sb.ToString());
+            // 显示对话和选项
+            var dialogUI = DaotuGame.UI.DialogUI.Instance;
+            if (dialogUI != null)
+            {
+                string greeting = $"{npcName}：\n\n{greetingText}\n\n有什么可以帮你的吗？";
+                dialogUI.ShowDialogWithOptions(greeting, optionTexts.ToArray(), callbacks.ToArray(), this);
+            }
         }
 
         /// <summary>
@@ -201,12 +200,19 @@ namespace DaotuGame.NPC
         }
 
         /// <summary>
-        /// 显示对话（简化版，实际应使用 UI 系统）
+        /// 显示对话（使用 DialogUI）
         /// </summary>
         private void ShowDialog(string text)
         {
-            Debug.Log($"[对话]\n{text}");
-            // TODO: 实际项目中应调用 DialogUI.ShowDialog(text)
+            var dialogUI = DaotuGame.UI.DialogUI.Instance;
+            if (dialogUI != null)
+            {
+                dialogUI.ShowDialog(text, this);
+            }
+            else
+            {
+                Debug.Log($"[对话]\n{text}");
+            }
         }
 
         /// <summary>
