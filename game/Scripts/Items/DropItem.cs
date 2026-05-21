@@ -185,6 +185,13 @@ namespace DaotuGame.Items
                     tutorial.ReportPickup();
                 }
 
+                // 通知任务进度系统（自动更新收集类任务进度）
+                var questProgress = DaotuGame.Systems.QuestProgressSystem.Instance;
+                if (questProgress != null)
+                {
+                    questProgress.OnItemPickedUp(itemData, amount);
+                }
+
                 // 拾取成功后销毁掉落物
                 Destroy(gameObject);
             }

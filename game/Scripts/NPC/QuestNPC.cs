@@ -1,285 +1,258 @@
-using System.Collections.Generic;
 using UnityEngine;
 using DaotuGame.Quest;
 
 namespace DaotuGame.NPC
 {
     /// <summary>
-    /// 任务NPC - 提供任务接取和对话功能
-    /// 检查玩家是否有可接取的任务，有则打开对话嵌入任务选项，无则显示默认对话
+    /// 任务 NPC - 提供任务接取和交付功能
+    /// 挂载到 NPC 游戏对象上，配置任务列表
     /// </summary>
-    public class QuestNPC : NPCBase
+    public class QuestNPC : MonoBehaviour
     {
-        [Header("任务设置")]
-        [Tooltip("可接取的任务列表")]
-        public List<QuestData> availableQuests = new List<QuestData>();
+        [Header("NPC 信息")]
+        public string npcName = "村长";
+        [TextArea(3, 5)]
+        public string greetingText = "欢迎来到盘古村，年轻的盘古。外面很危险，先帮我做点事吧。";
 
-        [Header("任务对话")]
-        [Tooltip("有任务可接时的对话")]
-        public DialogueData questAvailableDialogue;
+        [Header("可接取任务")]
+        public QuestData[] availableQuests;  // 玩家可接取的任务列表
 
-        protected override void Awake()
+        [Header("配置")]
+        public float interactionRange = 2f;  // 交互距离
+
+        // 玩家引用
+        private Transform _player;
+
+        // 是否在交互范围内
+        private bool _isPlayerInRange = false;
+
+        protected void Start()
         {
-            base.Awake();
-            npcType = NPCType.Quest;
-            spriteColor = GetTypeColor(NPCType.Quest);
-            if (_spriteRenderer != null)
-            {
-                _spriteRenderer.color = spriteColor;
-            }
+            _player = GameObject.FindGameObjectWithTag("Player")?.transform;
         }
 
-        protected override void Start()
+        protected void Update()
         {
-            base.Start();
+            if (_player == null) return;
 
-            // 注册对话数据到DialogueUI缓存
-            if (DialogueUI.Instance != null)
+            // 检测玩家距离
+            float distance = Vector2.Distance(transform.position, _player.position);
+            _isPlayerInRange = distance <= interactionRange;
+
+            // 玩家在范围内且按下交互键（F 键）
+            if (_isPlayerInRange && Input.GetKeyDown(KeyCode.F))
             {
-                if (defaultDialogue != null)
-                {
-                    DialogueUI.Instance.RegisterDialogue(defaultDialogue);
-                }
-                if (questAvailableDialogue != null)
-                {
-                    DialogueUI.Instance.RegisterDialogue(questAvailableDialogue);
-                }
+                OpenQuestDialog();
             }
         }
 
         /// <summary>
-        /// 交互 - 检查任务状态并打开对话
+        /// 打开任务对话界面
         /// </summary>
-        public override void Interact()
+        private void OpenQuestDialog()
         {
-            base.Interact();
+            Debug.Log($"与 {npcName} 对话");
 
-            // 确保DialogueUI存在
-            if (DialogueUI.Instance == null)
+            // 检查是否有可接取的任务
+            var questManager = QuestManager.Instance;
+            if (questManager == null)
             {
-                Debug.LogWarning("DialogueUI实例不存在，无法打开对话。");
+                Debug.LogWarning("QuestManager 未找到");
+                return;
+            }
+
+            // 优先检查是否有已完成待交付的任务
+            if (questManager.currentQuest == null && HasCompletedQuestInDialog())
+            {
+                DeliverQuest();
+            }
+            else
+            {
+                // 显示可接取任务列表
+                ShowAvailableQuests();
+            }
+        }
+
+        /// <summary>
+        /// 检查对话中是否有已完成待交付的任务
+        /// </summary>
+        private bool HasCompletedQuestInDialog()
+        {
+            var questManager = QuestManager.Instance;
+            if (questManager.currentQuest == null) return false;
+
+            int currentProgress = questManager.GetCurrentProgressDisplay();
+            return questManager.currentQuest.IsComplete(currentProgress);
+        }
+
+        /// <summary>
+        /// 交付当前任务
+        /// </summary>
+        private void DeliverQuest()
+        {
+            var questManager = QuestManager.Instance;
+            if (questManager.currentQuest == null) return;
+
+            QuestData completedQuest = questManager.currentQuest;
+            int currentProgress = questManager.GetCurrentProgressDisplay();
+
+            if (completedQuest.IsComplete(currentProgress))
+            {
+                Debug.Log($"交付任务：{completedQuest.questName}");
+                questManager.CompleteQuest();
+
+                // 显示交付成功提示
+                ShowDialog($"任务完成！\n\n{completedQuest.questName}\n\n获得经验：{completedQuest.rewardExp}\n\n{GetRewardText(completedQuest)}");
+            }
+        }
+
+        /// <summary>
+        /// 显示可接取任务列表
+        /// </summary>
+        private void ShowAvailableQuests()
+        {
+            if (availableQuests == null || availableQuests.Length == 0)
+            {
+                ShowDialog($"{npcName}：\n\n{greetingText}\n\n（暂无可接取任务）");
+                return;
+            }
+
+            // 过滤已完成的和正在进行中的任务
+            var questManager = QuestManager.Instance;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.AppendLine($"{npcName}：\n\n{greetingText}\n");
+            sb.AppendLine("可接取任务：\n");
+
+            bool hasAvailable = false;
+            for (int i = 0; i < availableQuests.Length; i++)
+            {
+                QuestData quest = availableQuests[i];
+                if (quest == null) continue;
+
+                // 检查是否已完成
+                if (questManager.IsQuestCompleted(quest.questId))
+                {
+                    continue; // 已完成的任务不显示
+                }
+
+                // 检查是否已在进行中
+                if (questManager.currentQuest != null && questManager.currentQuest.questId == quest.questId)
+                {
+                    continue; // 已在进行中的任务不显示
+                }
+
+                hasAvailable = true;
+                sb.AppendLine($"[{i + 1}] {quest.questName}");
+                sb.AppendLine($"    {quest.description}");
+                sb.AppendLine($"    目标：{GetQuestTargetText(quest)}");
+                sb.AppendLine($"    奖励：经验 x{quest.rewardExp}{GetRewardText(quest)}\n");
+            }
+
+            if (!hasAvailable)
+            {
+                sb.AppendLine("（你已完成了我所有的委托）");
+            }
+            else
+            {
+                sb.AppendLine("\n按数字键接取任务");
+            }
+
+            ShowDialog(sb.ToString());
+        }
+
+        /// <summary>
+        /// 获取任务目标的文字描述
+        /// </summary>
+        private string GetQuestTargetText(QuestData quest)
+        {
+            switch (quest.questType)
+            {
+                case QuestType.Kill:
+                    return $"击杀 {quest.targetCount} 个 {quest.targetEnemyTag}";
+                case QuestType.Collect:
+                    return $"收集 {quest.targetCount} 个 {quest.requiredItemId}";
+                case QuestType.Talk:
+                    return $"与 NPC 对话 {quest.targetCount} 次";
+                case QuestType.Boss:
+                    return $"击败 Boss {quest.targetCount} 次";
+                default:
+                    return $"完成 {quest.targetCount} 个目标";
+            }
+        }
+
+        /// <summary>
+        /// 获取任务奖励的文字描述
+        /// </summary>
+        private string GetRewardText(QuestData quest)
+        {
+            if (quest.rewardItems == null || quest.rewardItems.Count == 0)
+            {
+                return "";
+            }
+
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            sb.Append("，物品：");
+            for (int i = 0; i < quest.rewardItems.Count; i++)
+            {
+                if (i > 0) sb.Append(", ");
+                sb.Append($"{quest.rewardItems[i].itemData.itemName} x{quest.rewardItems[i].count}");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 显示对话（简化版，实际应使用 UI 系统）
+        /// </summary>
+        private void ShowDialog(string text)
+        {
+            Debug.Log($"[对话]\n{text}");
+            // TODO: 实际项目中应调用 DialogUI.ShowDialog(text)
+        }
+
+        /// <summary>
+        /// 接取任务（由 UI 系统调用）
+        /// </summary>
+        public void AcceptQuest(int questIndex)
+        {
+            if (questIndex < 0 || questIndex >= availableQuests.Length)
+            {
+                Debug.LogWarning($"无效的任务索引：{questIndex}");
+                return;
+            }
+
+            QuestData quest = availableQuests[questIndex];
+            if (quest == null)
+            {
+                Debug.LogWarning($"任务数据为空：{questIndex}");
                 return;
             }
 
             var questManager = QuestManager.Instance;
             if (questManager == null)
             {
-                questManager = FindObjectOfType<QuestManager>();
+                Debug.LogWarning("QuestManager 未找到");
+                return;
             }
 
-            // 1. 检查当前任务是否已完成（可交付）
-            if (questManager != null && questManager.currentQuest != null)
+            // 检查是否已接取其他任务
+            if (questManager.currentQuest != null)
             {
-                int progress = questManager.GetCurrentProgressDisplay();
-                if (questManager.currentQuest.IsComplete(progress))
-                {
-                    // 任务完成，显示交付对话
-                    string questName = questManager.currentQuest.questName;
-                    DialogueData completeDialogue = CreateDialogue("quest_complete_" + questManager.currentQuest.questId,
-                        npcName, $"太好了！你已经完成了任务「{questName}」！\n\n请领取奖励。",
-                        new string[] { "领取奖励" }, new DialogueAction[] { DialogueAction.CompleteQuest });
-                    DialogueUI.Instance.ShowDialogue(completeDialogue);
-                    return;
-                }
+                ShowDialog("你还有一个未完成的任务，请先完成它。");
+                return;
             }
 
-            // 2. 检查是否有可接取的任务
-            QuestData availableQuest = GetAvailableQuest();
-
-            if (availableQuest != null)
-            {
-                // 有任务可接取，显示任务对话
-                if (questAvailableDialogue != null)
-                {
-                    DialogueUI.Instance.ShowDialogue(questAvailableDialogue);
-                }
-                else
-                {
-                    // 没有配置任务对话，直接接取任务
-                    AcceptQuestDirectly(availableQuest);
-                }
-            }
-            else
-            {
-                // 没有可接取的任务，显示默认对话
-                if (defaultDialogue != null)
-                {
-                    DialogueUI.Instance.ShowDialogue(defaultDialogue);
-                }
-                else
-                {
-                    Debug.Log($"{npcName}: 暂时没有可接取的任务。");
-                }
-            }
+            // 接取任务
+            questManager.AcceptQuest(quest);
+            ShowDialog($"已接取任务：{quest.questName}\n\n{quest.description}\n\n目标：{GetQuestTargetText(quest)}");
         }
 
         /// <summary>
-        /// 创建对话数据（辅助方法）
+        /// 绘制交互范围（Editor 中可见）
         /// </summary>
-        private DialogueData CreateDialogue(string id, string speaker, string content,
-            string[] choiceTexts = null, DialogueAction[] choiceActions = null)
+        protected virtual void OnDrawGizmosSelected()
         {
-            DialogueData dialogue = ScriptableObject.CreateInstance<DialogueData>();
-            dialogue.dialogueId = id;
-            dialogue.lines = new System.Collections.Generic.List<DialogueLine>();
-
-            DialogueLine line = new DialogueLine
-            {
-                speaker = speaker,
-                content = content,
-                choices = new System.Collections.Generic.List<DialogueChoice>()
-            };
-
-            if (choiceTexts != null && choiceActions != null)
-            {
-                for (int i = 0; i < choiceTexts.Length && i < choiceActions.Length; i++)
-                {
-                    line.choices.Add(new DialogueChoice
-                    {
-                        choiceText = choiceTexts[i],
-                        action = choiceActions[i]
-                    });
-                }
-            }
-            else
-            {
-                line.choices.Add(new DialogueChoice
-                {
-                    choiceText = "再见",
-                    action = DialogueAction.Close
-                });
-            }
-
-            dialogue.lines.Add(line);
-            return dialogue;
-        }
-
-        /// <summary>
-        /// 获取当前可接取的任务
-        /// </summary>
-        /// <returns>可接取的任务数据，无则返回null</returns>
-        private QuestData GetAvailableQuest()
-        {
-            var questManager = QuestManager.Instance;
-            if (questManager == null)
-            {
-                questManager = FindObjectOfType<QuestManager>();
-            }
-
-            foreach (var quest in availableQuests)
-            {
-                if (quest == null) continue;
-
-                // 检查任务是否已完成
-                if (questManager != null && questManager.IsQuestCompleted(quest.questId))
-                {
-                    continue;
-                }
-
-                // 检查是否已在进行中
-                if (questManager != null && questManager.currentQuest != null
-                    && questManager.currentQuest.questId == quest.questId)
-                {
-                    continue;
-                }
-
-                // 任务可接取
-                return quest;
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// 直接接取任务（无对话时使用）
-        /// </summary>
-        /// <param name="quest">要接取的任务</param>
-        private void AcceptQuestDirectly(QuestData quest)
-        {
-            var questManager = QuestManager.Instance;
-            if (questManager == null)
-            {
-                questManager = FindObjectOfType<QuestManager>();
-            }
-
-            if (questManager != null)
-            {
-                questManager.AcceptQuest(quest);
-                Debug.Log($"{npcName}: 接受了任务「{quest.questName}」！");
-            }
-        }
-
-        /// <summary>
-        /// 接受指定任务（供DialogueAction调用）
-        /// </summary>
-        /// <param name="quest">要接取的任务</param>
-        public void AcceptQuest(QuestData quest)
-        {
-            if (quest == null) return;
-
-            var questManager = QuestManager.Instance;
-            if (questManager == null)
-            {
-                questManager = FindObjectOfType<QuestManager>();
-            }
-
-            if (questManager != null)
-            {
-                questManager.AcceptQuest(quest);
-                Debug.Log($"{npcName}: 接受了任务「{quest.questName}」！");
-            }
-        }
-
-        /// <summary>
-        /// 完成指定任务（供DialogueAction调用）
-        /// </summary>
-        /// <param name="quest">要完成的任务</param>
-        public void CompleteQuest(QuestData quest)
-        {
-            if (quest == null) return;
-
-            var questManager = QuestManager.Instance;
-            if (questManager == null)
-            {
-                questManager = FindObjectOfType<QuestManager>();
-            }
-
-            if (questManager != null && questManager.currentQuest != null
-                && questManager.currentQuest.questId == quest.questId)
-            {
-                questManager.CompleteQuest();
-                Debug.Log($"{npcName}: 任务「{quest.questName}」已完成！");
-            }
-        }
-
-        /// <summary>
-        /// 接取第一个可接取的任务（供DialogueUI调用）
-        /// </summary>
-        public void AcceptFirstAvailableQuest()
-        {
-            QuestData quest = GetAvailableQuest();
-            if (quest != null)
-            {
-                AcceptQuestDirectly(quest);
-            }
-        }
-
-        /// <summary>
-        /// 完成当前任务（供DialogueUI调用）
-        /// </summary>
-        public void CompleteCurrentQuest()
-        {
-            var questManager = QuestManager.Instance;
-            if (questManager == null)
-            {
-                questManager = FindObjectOfType<QuestManager>();
-            }
-
-            if (questManager != null && questManager.currentQuest != null)
-            {
-                questManager.CompleteQuest();
-                Debug.Log($"{npcName}: 任务「{questManager.currentQuest.questName}」已完成！");
-            }
+            Gizmos.color = Color.yellow;
+            Gizmos.DrawWireSphere(transform.position, interactionRange);
         }
     }
 }

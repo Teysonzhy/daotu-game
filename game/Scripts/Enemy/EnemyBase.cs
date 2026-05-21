@@ -102,11 +102,11 @@ namespace DaotuGame.Enemy
                 tutorial.ReportKill();
             }
 
-            // 通知任务管理器
-            var questManager = QuestManager.Instance;
-            if (questManager != null)
+            // 通知任务进度系统（自动更新击杀类任务进度）
+            var questProgress = DaotuGame.Systems.QuestProgressSystem.Instance;
+            if (questProgress != null)
             {
-                questManager.UpdateProgress(1);
+                questProgress.OnEnemyKilled(this);
             }
 
             // 处理重生或销毁
